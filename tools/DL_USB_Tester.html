@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DL-USB Adapter Tester - ThatOldPinball.com</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#14171a; --panel:#1d2126; --line:#2c3238; --text:#e8e6e1; --dim:#8b9096;
+          --seg:#ff3b2f; --segoff:#3a1714; --ok:#4caf50; --warn:#ffb300; --bad:#ef5350; --accent:#d9a441; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  header { display:flex; align-items:center; gap:16px; padding:14px 22px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; letter-spacing:.3px; }
+  header .sub { color:var(--dim); font-size:13px; }
+  .status { margin-left:auto; display:flex; align-items:center; gap:8px; font-size:14px; }
+  .dot { width:11px; height:11px; border-radius:50%; background:var(--bad); }
+  .dot.on { background:var(--ok); box-shadow:0 0 8px var(--ok); }
+  main { display:grid; grid-template-columns: minmax(520px, 1fr) 340px; gap:18px; padding:18px 22px; }
+  @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .panel h2 { font-size:13px; text-transform:uppercase; letter-spacing:1px; color:var(--accent); margin:0 0 12px; }
+  button { background:#2a3036; color:var(--text); border:1px solid #3a4249; border-radius:7px; padding:9px 14px;
+           font:inherit; cursor:pointer; }
+  button:hover:not(:disabled) { background:#343b42; border-color:var(--accent); }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  button.primary { background:var(--accent); color:#1a1a1a; border-color:var(--accent); font-weight:600; }
+  button.stop { background:#5a2320; border-color:var(--bad); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
+  /* scoreboard mock */
+  .board { background:#0b0c0d; border-radius:8px; padding:18px 16px; display:grid; gap:16px; }
+  .group { display:flex; align-items:flex-end; gap:14px; flex-wrap:wrap; }
+  .field { display:flex; flex-direction:column; gap:6px; }
+  .field .lbl { font-size:11px; color:var(--dim); text-transform:uppercase; letter-spacing:1px; }
+  .digits { display:flex; gap:5px; }
+  .dg { position:relative; width:30px; height:52px; cursor:default; }
+  .dg .idx { position:absolute; bottom:-15px; left:0; right:0; text-align:center; font-size:9px; color:#555; }
+  .dg.hit { outline:2px solid var(--warn); outline-offset:3px; border-radius:3px; }
+  svg.seg7 { width:30px; height:52px; display:block; }
+  svg.seg7 .s { fill:var(--segoff); transition:fill .08s; }
+  svg.seg7 .s.on { fill:var(--seg); filter:drop-shadow(0 0 3px rgba(255,59,47,.7)); }
+  /* manual */
+  .manual { display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap:10px 14px; }
+  .manual label { display:flex; flex-direction:column; font-size:12px; color:var(--dim); gap:4px; }
+  input[type=text], input[type=number] { background:#111417; color:var(--text); border:1px solid #3a4249; border-radius:6px;
+           padding:8px 10px; font:15px ui-monospace,Consolas,monospace; width:100%; }
+  .speed { display:flex; align-items:center; gap:10px; font-size:13px; color:var(--dim); }
+  #log { height:330px; overflow:auto; font:12px/1.5 ui-monospace,Consolas,monospace; background:#0f1113; border-radius:6px; padding:8px 10px; }
+  #log .t { color:#555; }
+  #log .ok { color:var(--ok); } #log .warn { color:var(--warn); } #log .bad { color:var(--bad); }
+  .note { font-size:13px; color:var(--dim); }
+  .note b { color:var(--text); }
+  .checklist { margin:0; padding-left:18px; font-size:13px; color:var(--dim); }
+  .checklist li { margin-bottom:5px; }
+  .nosupport { background:#3b2a12; border:1px solid var(--warn); border-radius:8px; padding:12px 16px; margin:14px 22px 0; display:none; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>DL-USB Adapter Tester</h1>
+    <div class="sub">Sends the same 3-byte packets Hypseus sends &nbsp;·&nbsp; ThatOldPinball.com</div>
+  </div>
+  <div class="status"><span class="dot" id="dot"></span><span id="stat">Not connected</span></div>
+  <button class="primary" id="btnConnect">Connect adapter</button>
+  <button id="btnDisconnect" disabled>Disconnect</button>
+</header>
+
+<div class="nosupport" id="nosupport">
+  <b>This browser can't talk to USB serial ports.</b> Open this file in <b>Google Chrome</b> or <b>Microsoft Edge</b> on a laptop or desktop
+  (Firefox and Safari don't support Web Serial). If it still won't connect, use the <code>dl_usb_test.py</code> script instead.
+</div>
+
+<main>
+  <section style="display:grid; gap:18px; align-content:start;">
+    <div class="panel">
+      <h2>What should be on the scoreboard</h2>
+      <div class="board" id="board"></div>
+      <p class="note" style="margin:12px 0 0">Small numbers under each digit are the Hypseus digit index (0–15). The yellow outline marks the digit just written.</p>
+    </div>
+
+    <div class="panel">
+      <h2>Tests</h2>
+      <div class="row">
+        <button data-test="walk" class="needs">1 · Walk an 8 (digit order)</button>
+        <button data-test="lamp" class="needs">2 · All 8s (lamp test)</button>
+        <button data-test="chars" class="needs">3 · Every character</button>
+        <button data-test="segs" class="needs">4 · Count 0–9 on all</button>
+        <button data-test="game" class="needs">5 · Fake game</button>
+        <button data-test="text" class="needs">6 · Text demo</button>
+      </div>
+      <div class="row">
+        <button data-test="blank" class="needs">Blank all</button>
+        <button id="btnStop" class="stop" disabled>Stop</button>
+        <div class="speed">Speed
+          <input type="range" id="speed" min="1" max="10" value="5" style="width:130px">
+          <span id="speedLbl">normal</span>
+        </div>
+      </div>
+      <p class="note" style="margin:4px 0 0">
+        <b>1</b> proves every digit is wired to the right place. <b>2</b> is the worst-case current draw: watch the green PWR LED stays solid.
+        <b>3</b> shows 0–9 plus the dash, E, H, L, P and blank. <b>4</b> checks every segment on every digit. <b>6</b> scrolls a message across both score displays.
+      </p>
+    </div>
+
+    <div class="panel">
+      <h2>Send your own</h2>
+      <div class="manual">
+        <label>Player 1 score (up to 6)<input type="text" id="mP1" maxlength="6" placeholder="e.g. 123456"></label>
+        <label>Player 2 score (up to 6)<input type="text" id="mP2" maxlength="6" placeholder="e.g.  49875"></label>
+        <label>P1 lives (1 char)<input type="text" id="mL1" maxlength="1" placeholder="3"></label>
+        <label>P2 lives (1 char)<input type="text" id="mL2" maxlength="1" placeholder="3"></label>
+        <label>Credits (2 chars)<input type="text" id="mCr" maxlength="2" placeholder="05"></label>
+        <div style="display:flex; align-items:flex-end;"><button class="needs" id="btnSend" style="width:100%">Send to scoreboard</button></div>
+        <label style="grid-column: 1 / span 2">Scroll your own text (letters O, I, S become 0, 1, 5)
+          <input type="text" id="mScroll" maxlength="60" value="HELLO       HELP I LOSE SLEEP"></label>
+        <div style="grid-column: 1 / span 2"><button class="needs" id="btnScroll" style="width:100%">Scroll it</button></div>
+      </div>
+      <p class="note" style="margin:10px 0 0">Allowed characters: 0–9, space, <b>-</b>, <b>E</b>, <b>H</b>, <b>L</b>, <b>P</b>. Scores are right-aligned like the game does it.</p>
+    </div>
+  </section>
+
+  <aside style="display:grid; gap:18px; align-content:start;">
+    <div class="panel">
+      <h2>Log</h2>
+      <div id="log"></div>
+    </div>
+    <div class="panel">
+      <h2>Bench checklist</h2>
+      <ol class="checklist">
+        <li>Adapter flashed with <b>DL_USB_Adapter.ino</b>.</li>
+        <li>Ribbon: adapter J1 pin 1 → scoreboard J1 pin 1.</li>
+        <li>Plug in USB: green PWR on, scoreboard flashes <b>all 8s</b> ~1 s, then blank.</li>
+        <li>Connect here, pick the CH552 / "USB Serial" port.</li>
+        <li>Run tests 1–4. Red ACT LED should flicker with every write.</li>
+        <li>On the Pi: <code>-usbscoreboard ACM 0 19200</code></li>
+      </ol>
+    </div>
+  </aside>
+</main>
+
+<script>
+// ---------------- Scoreboard model (matches Hypseus digit indexes) ----------------
+const GROUPS = [
+  { title: 'Player 1', fields: [ { lbl:'Score', idx:[0,1,2,3,4,5] }, { lbl:'Lives', idx:[12] } ] },
+  { title: 'Player 2', fields: [ { lbl:'Score', idx:[6,7,8,9,10,11] }, { lbl:'Lives', idx:[13] } ] },
+  { title: 'Credits',  fields: [ { lbl:'Credits', idx:[14,15] } ] },
+];
+// segments a..g for the ICM7218 Code B characters
+const SEGS = {
+  '0':'abcdef','1':'bc','2':'abdeg','3':'abcdg','4':'bcfg','5':'acdfg','6':'acdefg','7':'abc','8':'abcdefg','9':'abcdfg',
+  '-':'g','E':'adefg','H':'bcefg','L':'def','P':'abefg',' ':''
+};
+const SEG_PATHS = {
+  a:'M7 3 L23 3 L20 7 L10 7 Z', b:'M24 4 L27 7 L26 24 L22 21 L23 8 Z', c:'M26 28 L27 45 L24 48 L22 44 L22 31 Z',
+  d:'M7 49 L10 45 L20 45 L23 49 Z', e:'M6 48 L3 45 L4 28 L8 31 L8 44 Z', f:'M3 7 L6 4 L8 8 L8 21 L4 24 Z',
+  g:'M6 26 L9 23.5 L21 23.5 L24 26 L21 28.5 L9 28.5 Z'
+};
+const state = new Array(16).fill(' ');
+const digitEls = [];
+
+function buildBoard() {
+  const board = document.getElementById('board');
+  for (const g of GROUPS) {
+    const grp = document.createElement('div'); grp.className = 'group';
+    for (const f of g.fields) {
+      const field = document.createElement('div'); field.className = 'field';
+      field.innerHTML = `<span class="lbl">${g.title} ${f.lbl === 'Credits' ? '' : f.lbl}</span>`;
+      const row = document.createElement('div'); row.className = 'digits';
+      for (const i of f.idx) {
+        const d = document.createElement('div'); d.className = 'dg';
+        d.innerHTML = `<svg class="seg7" viewBox="0 0 30 52">${Object.entries(SEG_PATHS)
+          .map(([k,p]) => `<path class="s" data-s="${k}" d="${p}"/>`).join('')}</svg><span class="idx">${i}</span>`;
+        row.appendChild(d); digitEls[i] = d;
+      }
+      field.appendChild(row); grp.appendChild(field);
+    }
+    board.appendChild(grp);
+  }
+}
+let lastHit = null;
+function showDigit(i, ch) {
+  state[i] = ch;
+  const on = SEGS[ch] ?? '';
+  digitEls[i].querySelectorAll('.s').forEach(s => s.classList.toggle('on', on.includes(s.dataset.s)));
+  if (lastHit !== null) digitEls[lastHit].classList.remove('hit');
+  digitEls[i].classList.add('hit'); lastHit = i;
+}
+
+// ---------------- Serial ----------------
+let port = null, writer = null, stopFlag = false, busy = false;
+const $ = id => document.getElementById(id);
+
+function log(msg, cls='') {
+  const el = $('log'); const t = new Date().toLocaleTimeString();
+  el.insertAdjacentHTML('beforeend', `<div><span class="t">${t}</span> <span class="${cls}">${msg}</span></div>`);
+  el.scrollTop = el.scrollHeight;
+}
+function setConnected(on) {
+  $('dot').classList.toggle('on', on);
+  $('stat').textContent = on ? 'Connected' : 'Not connected';
+  $('btnConnect').disabled = on; $('btnDisconnect').disabled = !on;
+  document.querySelectorAll('.needs').forEach(b => b.disabled = !on || busy);
+}
+
+async function connect() {
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 19200 });   // baud is ignored by USB CDC, same value Hypseus uses
+    writer = port.writable.getWriter();
+    const info = port.getInfo();
+    const vid = info.usbVendorId ? info.usbVendorId.toString(16).padStart(4,'0') : '?';
+    const pid = info.usbProductId ? info.usbProductId.toString(16).padStart(4,'0') : '?';
+    log(`Connected (USB ${vid}:${pid})`, 'ok');
+    setConnected(true);
+  } catch (e) {
+    if (e.name !== 'NotFoundError') log('Connect failed: ' + e.message, 'bad');
+    port = null; writer = null;
+  }
+}
+async function disconnect() {
+  stopFlag = true;
+  try { if (writer) { writer.releaseLock(); } if (port) await port.close(); } catch (e) {}
+  port = null; writer = null; setConnected(false); log('Disconnected');
+}
+
+async function sendDigit(i, ch) {
+  if (!writer) throw new Error('not connected');
+  const code = ch.charCodeAt(0);
+  await writer.write(new Uint8Array([0, i, code]));
+  showDigit(i, ch);
+}
+async function fill(ch) { for (let i = 0; i < 16; i++) await sendDigit(i, ch); }
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function delay(base) { const s = +$('speed').value; return Math.round(base * (11 - s) / 6); }
+
+// ---------------- Tests ----------------
+const NAMES = ['P1 score 1 (left)','P1 score 2','P1 score 3','P1 score 4','P1 score 5','P1 score 6 (right)',
+               'P2 score 1 (left)','P2 score 2','P2 score 3','P2 score 4','P2 score 5','P2 score 6 (right)',
+               'P1 lives','P2 lives','Credits left','Credits right'];
+const TESTS = {
+  async walk() {
+    log('Test 1: walking an 8 across all 16 digits');
+    await fill(' ');
+    for (let i = 0; i < 16 && !stopFlag; i++) {
+      if (i) await sendDigit(i - 1, ' ');
+      await sendDigit(i, '8'); log(`  digit ${String(i).padStart(2)} → ${NAMES[i]}`);
+      await sleep(delay(700));
+    }
+    if (!stopFlag) await sendDigit(15, ' ');
+  },
+  async lamp() {
+    log('Test 2: all 8s (max current) — 5 s'); await fill('8');
+    for (let t = 0; t < 50 && !stopFlag; t++) await sleep(100);
+    await fill(' ');
+  },
+  async chars() {
+    log('Test 3: every character on all digits');
+    for (const ch of '0123456789-EHLP ') { if (stopFlag) break; log(`  '${ch === ' ' ? 'blank' : ch}'`); await fill(ch); await sleep(delay(700)); }
+  },
+  async segs() {
+    log('Test 4: counting 0–9 on all digits (every segment)');
+    for (let r = 0; r < 2 && !stopFlag; r++)
+      for (let n = 0; n < 10 && !stopFlag; n++) { await fill(String(n)); await sleep(delay(350)); }
+    await fill(' ');
+  },
+  async game() {
+    log('Test 5: fake game — scores counting, lives, credits');
+    await sendDigit(12, '3'); await sendDigit(13, '3'); await sendDigit(14, '0'); await sendDigit(15, '2');
+    for (let s = 0; s <= 250000 && !stopFlag; s += 2475) {
+      const a = String(s).padStart(6, ' '), b = String(Math.floor(s * 0.6)).padStart(6, ' ');
+      for (let i = 0; i < 6; i++) { await sendDigit(i, a[i]); await sendDigit(6 + i, b[i]); }
+      if (s > 90000)  await sendDigit(12, '2');
+      if (s > 180000) await sendDigit(13, '1');
+      await sleep(delay(60));
+    }
+  },
+  async text() { await scrollText('HELLO       HELP I LOSE SLEEP', 2); },
+  async blank() { log('Blank all'); await fill(' '); },
+};
+
+// Marquee across P1 score (digits 0-5) then P2 score (6-11); lives and credits blanked
+const LINE = [0,1,2,3,4,5,6,7,8,9,10,11];
+async function scrollText(raw, loops = 1) {
+  const msg = clean(raw);
+  const dropped = raw.toUpperCase().replace(/[OIS]/g,'').replace(/[0-9EHLP\- ]/g,'');
+  log(`Scrolling "${msg}"` + (dropped ? `  (can't show: ${[...new Set(dropped)].join(' ')})` : ''));
+  for (const i of [12,13,14,15]) await sendDigit(i, ' ');
+  const pad = ' '.repeat(LINE.length);
+  const tape = pad + msg + pad;
+  const shown = new Array(LINE.length).fill(null);
+  for (let l = 0; l < loops && !stopFlag; l++) {
+    for (let pos = 0; pos <= tape.length - LINE.length && !stopFlag; pos++) {
+      for (let k = 0; k < LINE.length; k++) {
+        const ch = tape[pos + k];
+        if (shown[k] !== ch) { await sendDigit(LINE[k], ch); shown[k] = ch; }
+      }
+      await sleep(delay(260));
+    }
+  }
+}
+async function runScroll() {
+  if (busy || !writer) return;
+  busy = true; stopFlag = false; setConnected(true); $('btnStop').disabled = false;
+  try { await scrollText($('mScroll').value, 1); log(stopFlag ? 'Stopped' : 'Done', stopFlag ? 'warn' : 'ok'); }
+  catch (e) { log('Error: ' + e.message, 'bad'); await disconnect(); }
+  busy = false; $('btnStop').disabled = true; setConnected(!!writer);
+}
+
+async function run(name) {
+  if (busy || !writer) return;
+  busy = true; stopFlag = false; setConnected(true); $('btnStop').disabled = false;
+  try { await TESTS[name](); log(stopFlag ? 'Stopped' : 'Done', stopFlag ? 'warn' : 'ok'); }
+  catch (e) { log('Error: ' + e.message + ' — unplugged?', 'bad'); await disconnect(); }
+  busy = false; $('btnStop').disabled = true; setConnected(!!writer);
+}
+
+function clean(s) { return s.toUpperCase().replace(/O/g,'0').replace(/I/g,'1').replace(/S/g,'5').replace(/[^0-9EHLP\- ]/g, ''); }
+async function sendManual() {
+  if (busy || !writer) return;
+  busy = true; setConnected(true);
+  try {
+    const p1 = clean($('mP1').value).slice(-6).padStart(6, ' ');
+    const p2 = clean($('mP2').value).slice(-6).padStart(6, ' ');
+    const l1 = (clean($('mL1').value) || ' ')[0], l2 = (clean($('mL2').value) || ' ')[0];
+    const cr = clean($('mCr').value).slice(-2).padStart(2, ' ');
+    for (let i = 0; i < 6; i++) { await sendDigit(i, p1[i]); await sendDigit(6 + i, p2[i]); }
+    await sendDigit(12, l1); await sendDigit(13, l2); await sendDigit(14, cr[0]); await sendDigit(15, cr[1]);
+    log(`Sent  P1 "${p1}"  P2 "${p2}"  lives ${l1}/${l2}  credits "${cr}"`, 'ok');
+  } catch (e) { log('Error: ' + e.message, 'bad'); await disconnect(); }
+  busy = false; setConnected(!!writer);
+}
+
+// ---------------- Wire up ----------------
+buildBoard();
+for (let i = 0; i < 16; i++) showDigit(i, ' ');
+digitEls[15].classList.remove('hit'); lastHit = null;
+
+if (!('serial' in navigator)) {
+  $('nosupport').style.display = 'block'; $('btnConnect').disabled = true;
+  log('Web Serial not available in this browser', 'bad');
+} else {
+  log('Ready. Plug in the adapter, then click "Connect adapter".');
+  navigator.serial.addEventListener('disconnect', e => { if (e.target === port) { log('Adapter unplugged', 'warn'); disconnect(); } });
+}
+$('btnConnect').onclick = connect;
+$('btnDisconnect').onclick = disconnect;
+$('btnStop').onclick = () => { stopFlag = true; };
+$('btnSend').onclick = sendManual;
+$('btnScroll').onclick = runScroll;
+document.querySelectorAll('[data-test]').forEach(b => b.onclick = () => run(b.dataset.test));
+const spdNames = ['slowest','slower','slower','slow','normal','normal','fast','faster','faster','fastest'];
+$('speed').oninput = () => { $('speedLbl').textContent = spdNames[$('speed').value - 1]; };
+setConnected(false);
+</script>
+</body>
+</html>
